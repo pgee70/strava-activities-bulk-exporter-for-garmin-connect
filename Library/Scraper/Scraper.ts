@@ -1,8 +1,9 @@
 import { IScraper } from './IScraper'
-import { launch, LoadEvent } from 'puppeteer'
+import { launch } from 'puppeteer'
 import { Link } from '../Models/Link'
 import { ISHA1 } from '../SHA1/ISHA1'
 import { SHA1 } from '../SHA1/SHA1'
+import { log } from '../Logger'
 
 export class Scraper implements IScraper {
   private _SHA1: ISHA1 = new SHA1()
@@ -34,7 +35,7 @@ export class Scraper implements IScraper {
 
       browser.close()
     } catch (error) {
-      console.log(error)
+      log.error(error)
     }
 
     return links
@@ -68,7 +69,7 @@ export class Scraper implements IScraper {
 
       browser.close()
     } catch (error) {
-      console.log(error)
+      log.error(error)
     }
 
     return cookieData

@@ -11,6 +11,12 @@ import fetch from 'node-fetch'
 import papaparse from 'papaparse'
 import { IScraper } from './Library/Scraper/IScraper'
 import { Scraper } from './Library/Scraper/Scraper'
+import { launch } from 'puppeteer'
+import { convertTcxToFit } from './Library/Fit/TcxToFit'
+import { log } from './Library/Logger'
+
+const waitMinTime = 200;
+const waitMaxTime = 2000;
 
 // parse csv file to JSON
 function toJson(filepath: string): Promise<any> {
@@ -37,6 +43,71 @@ function streamToString(stream: NodeJS.ReadableStream): Promise<string> {
   })
 }
 
+function parseCookies(cookie: string) {
+  return cookie
+    .split(';')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(part => {
+      const idx = part.indexOf('=')
+      return {
+        name: part.slice(0, idx),
+        value: part.slice(idx + 1),
+        domain: '.strava.com',
+      }
+    })
+}
+
+function sanitizeFileName(name: string): string {
+  return name
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .replace(/\.+$/, '')
+}
+
+// Waits for a download to complete via CDP events. Returns the suggested
+// filename, or null on timeout/cancel.
+function waitForCDPDownload(
+  client: import('puppeteer').CDPSession,
+  timeoutMs = 60000
+): Promise<string | null> {
+  return new Promise(resolve => {
+    let guid: string | null = null
+    let suggestedFilename: string | null = null
+
+    const timer = setTimeout(() => {
+      cleanup()
+      resolve(null)
+    }, timeoutMs)
+
+    function cleanup() {
+      clearTimeout(timer)
+      client.off('Browser.downloadWillBegin', onBegin)
+      client.off('Browser.downloadProgress', onProgress)
+    }
+
+    function onBegin(event: any) {
+      guid = event.guid
+      suggestedFilename = event.suggestedFilename
+    }
+
+    function onProgress(event: any) {
+      if (event.guid !== guid) return
+      if (event.state === 'completed') {
+        cleanup()
+        resolve(suggestedFilename)
+      } else if (event.state === 'canceled') {
+        cleanup()
+        resolve(null)
+      }
+    }
+
+    client.on('Browser.downloadWillBegin', onBegin)
+    client.on('Browser.downloadProgress', onProgress)
+  })
+}
+
 async function run() {
   // set up dependencies
   const dataPath = path.join(__dirname, '../data'),
@@ -46,7 +117,6 @@ async function run() {
 
   const scrapper: IScraper = new Scraper()
   const dataStorage: IStorage = new LocalhostFileStorage(dataPath)
-  const filesStorage: IStorage = new LocalhostFileStorage(filesPath)
 
   // handle commands
   yargs
@@ -77,14 +147,14 @@ async function run() {
           total = -1
 
         do {
-          console.log(
-            `Deplaying request for ${await waitRandomly(
-              1000,
-              5000
+          log.info(
+            `Delaying request for ${await waitRandomly(
+              waitMinTime,
+              waitMaxTime
             )} milliseconds ...`
           )
 
-          let url = `https://www.strava.com/athlete/training_activities?keywords=&activity_type=&workout_type=&commute=&private_activities=&trainer=&gear=&new_activity_only=false&page=${page++}&per_page=20`
+          let url = `https://www.strava.com/athlete/training_activities?keywords=&sport_type=Rowing&tags=&commute=&private_activities=&trainer=&gear=&search_session_id=b5b77c40-2fbc-44a8-803b-d34caafb5917&new_activity_only=false&order=&page=${page++}&per_page=20`
           const response = await fetch(url, {
             method: 'GET',
             headers: {
@@ -109,57 +179,126 @@ async function run() {
     )
     .command(
       'export-activities',
-      'Export all activities in gpx format.',
+      'Export all activities as FIT files (indoor rowing).',
       yargs => yargs,
       async argv => {
         // get activity ids
         let activityIds = JSON.parse(dataStorage.read(idsFileName))
-        console.log(activityIds)
+        log.info(`Loaded ${activityIds.length} activity ids.`)
 
         // get cookie
         let cookie = dataStorage.read(cookieFileName)
 
-        // download files
-        let n_url = 1,
-          max_url = activityIds.length
-        for (const activityId of activityIds) {
-          console.log(
-            `\n=> ${n_url} of ${activityIds.length}. Fetching audio files for ${activityId}`
-          )
+        fs.mkdirSync(filesPath, { recursive: true })
 
-          // skip if file already exists
-          let fetched = false
-          try {
-            let downloadedIds = fs
-              .readdirSync(filesPath, { withFileTypes: true })
-              .filter(d => d.isFile())
-              .map(f => f.name.substr(0, f.name.length - 4))
+        // set to headless: false to watch the export and debug selector issues
+        const browser = await launch({
+          headless: true,
+          timeout: 0,
+          defaultViewport: null,
+        })
 
-            fetched = _.chain(downloadedIds)
-              .some(id => id === activityId)
-              .value()
-          } catch (error) {
-            console.log(`    The path ${filesPath} doesn't exist.`)
-          }
+        try {
+          const page = await browser.newPage()
 
-          if (fetched) {
-            console.log(`    Skipping fetching activity ${activityId}.`)
-          } else {
-            // download gpx file
-            let exportUrl = `https://www.strava.com/activities/${activityId}/export_gpx`
-            console.log(`    Fetching ${exportUrl}.`)
-            let wait = await waitRandomly(1000, 5000)
-            console.log(`    Waited for ${wait}.`)
-            const response = await fetch(exportUrl, {
-              method: 'GET',
-              headers: {
-                cookie,
-              },
+        // set up download behaviour via the page's internal CDP client
+          const client = await page.createCDPSession()
+          await client.send('Browser.setDownloadBehavior', {
+            behavior: 'allow',
+            downloadPath: filesPath,
+            eventsEnabled: true,
+          })
+
+          await page.setCookie(...parseCookies(cookie))
+
+          // download files
+          let n_url = 1,
+            max_url = activityIds.length
+          for (const activityId of activityIds) {
+            const currentIndex = n_url++
+            log.info(
+              `${currentIndex} of ${activityIds.length}. Exporting activity ${activityId}`
+            )
+
+            // skip if this activity was already exported, without loading
+            // the activity page: files are named <activity name>-<id>.fit
+            if (
+              fs
+                .readdirSync(filesPath)
+                .some(f => f.endsWith(`-${activityId}.fit`))
+            ) {
+              log.warn(`Skipping activity ${activityId}, already exported.`)
+              if (currentIndex >= max_url) break
+              continue
+            }
+
+            const activityUrl = `https://www.strava.com/activities/${activityId}`
+            await page.goto(activityUrl, {
+              timeout: 0,
+              waitUntil: 'domcontentloaded',
             })
-            filesStorage.save(`${activityId}.gpx`, response.body)
-          }
 
-          if (n_url++ >= max_url) break
+            // the activity name is in the page title: "<name> | <sport> | Strava"
+            try {
+              await page.waitForFunction(
+                () => /\| Strava/.test(document.title),
+                {
+                  timeout: 30000,
+                }
+              )
+            } catch (error) {}
+            const activityName = (await page.title()).split('|')[0].trim()
+            const baseName = sanitizeFileName(activityName) || activityId
+            const fileName = `${baseName}-${activityId}.fit`
+
+            let wait = await waitRandomly(waitMinTime, waitMaxTime)
+            log.info(`Waited for ${wait}.`)
+
+            // the export endpoint serves the original file (TCX) as an
+            // attachment, which the browser downloads into filesPath
+            log.fetch(`Fetching ${activityUrl}/export_original.`)
+
+            // Start listening for CDP download events before triggering navigation
+            const downloadPromise = waitForCDPDownload(client)
+
+            await page
+              .goto(`${activityUrl}/export_original`, { timeout: 0 })
+              .catch(() => {}) // ERR_ABORTED is expected when a download is triggered
+
+            const downloaded = await downloadPromise
+            if (!downloaded) {
+              log.error(
+                `Timed out waiting for the download of activity ${activityId}.`
+              )
+              if (currentIndex >= max_url) break
+              continue
+            }
+
+            // convert the downloaded TCX to a FIT file with the sport set
+            // to indoor rowing
+            const downloadedPath = path.join(filesPath, downloaded)
+            let conversion
+            try {
+              conversion = convertTcxToFit(downloadedPath)
+            } catch (error) {
+              log.error(
+                `Could not convert activity ${activityId} (${downloaded}) to FIT:`,
+                error instanceof Error ? error.message : error
+              )
+              fs.unlinkSync(downloadedPath)
+              if (currentIndex >= max_url) break
+              continue
+            }
+            const targetPath = path.join(filesPath, fileName)
+
+            fs.writeFileSync(targetPath, conversion.fit)
+            fs.unlinkSync(downloadedPath)
+            log.success(`Saved ${fileName}.`)
+
+            if (currentIndex >= max_url) break
+          }
+        } finally {
+          await browser.close()
         }
       }
     )
