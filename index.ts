@@ -141,10 +141,19 @@ async function run() {
         // get cookie
         let cookie = dataStorage.read(cookieFileName)
 
+        // load existing ids (activities are returned newest-first, so once
+        // we see a known id we can stop paginating)
+        let existingIds: string[] = []
+        try {
+          existingIds = JSON.parse(dataStorage.read(idsFileName))
+          log.info(`Loaded ${existingIds.length} existing activity ids.`)
+        } catch (error) {}
+
         // get ids
         let ids: string[] = [],
           page = 1,
-          total = -1
+          total = -1,
+          foundKnownId = false
 
         do {
           log.info(
@@ -166,12 +175,20 @@ async function run() {
           const jsonStr = await streamToString(response.body)
           const jsonObj = JSON.parse(jsonStr)
           for (const id of jsonObj.models.map((m: any) => m.id.toString())) {
+            if (existingIds.includes(id)) {
+              foundKnownId = true
+              break
+            }
             ids.push(id)
           }
           total = jsonObj.total
-        } while (ids.length < total)
+        } while (!foundKnownId && ids.length + existingIds.length < total)
 
         ids = _.uniq(ids)
+
+        // merge new ids ahead of the existing ones
+        log.info(`Found ${ids.length} new activity ids.`)
+        ids = _.uniq([...ids, ...existingIds])
 
         // store ids
         dataStorage.save(idsFileName, JSON.stringify(ids))
@@ -274,24 +291,36 @@ async function run() {
               continue
             }
 
-            // convert the downloaded TCX to a FIT file with the sport set
-            // to indoor rowing
+            // convert downloaded TCX to FIT; if Strava already gives FIT,
+            // keep it as-is.
             const downloadedPath = path.join(filesPath, downloaded)
-            let conversion
-            try {
-              conversion = convertTcxToFit(downloadedPath)
-            } catch (error) {
-              log.error(
-                `Could not convert activity ${activityId} (${downloaded}) to FIT:`,
-                error instanceof Error ? error.message : error
+            const targetPath = path.join(filesPath, fileName)
+            const extension = path.extname(downloadedPath).toLowerCase()
+
+            if (extension === '.fit') {
+              fs.copyFileSync(downloadedPath, targetPath)
+            } else if (extension === '.tcx') {
+              let conversion
+              try {
+                conversion = convertTcxToFit(downloadedPath)
+              } catch (error) {
+                log.error(
+                  `Could not convert activity ${activityId} (${downloaded}) to FIT:`,
+                  error instanceof Error ? error.message : error
+                )
+                fs.unlinkSync(downloadedPath)
+                if (currentIndex >= max_url) break
+                continue
+              }
+              fs.writeFileSync(targetPath, conversion.fit)
+            } else {
+              log.warn(
+                `Skipping activity ${activityId} (${downloaded}): unsupported extension "${extension || '(none)'}".`
               )
               fs.unlinkSync(downloadedPath)
               if (currentIndex >= max_url) break
               continue
             }
-            const targetPath = path.join(filesPath, fileName)
-
-            fs.writeFileSync(targetPath, conversion.fit)
             fs.unlinkSync(downloadedPath)
             log.success(`Saved ${fileName}.`)
 
