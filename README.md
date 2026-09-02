@@ -72,4 +72,6 @@ I feel like most companies have some kind of detection for web scrapping. Theref
 
 This tool is developed/tested on macOS. And it doesn't work on Windows Subsystem for Linux (pupputeer doesn't work well on WSL). I haven't tested it on other platforms yet.
 
+If you fetch a lot of activities in one run (roughly 500+ requests), Strava may return HTTP 429 (Too Many Requests). If that happens, wait and retry later, and/or increase the request delay settings in `index.ts`.
+
 I put together this tool really quickly, and most of the code is pulled from a different project I'm building. Therefore it includes some unneccessary files. Let me know if you have any questions at `dev@zean.be`.
