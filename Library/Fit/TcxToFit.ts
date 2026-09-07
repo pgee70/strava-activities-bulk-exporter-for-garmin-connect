@@ -27,6 +27,8 @@ import {
   RawRecord,
   AGE,
   TZ,
+  DEFAULT_LATITUDE,
+  DEFAULT_LONGITUDE,
 } from './TcxParser'
 
 function timezoneOffsetSeconds(date: Date, timeZone: string): number {
@@ -58,8 +60,8 @@ function epochCalcSec(iso: string): number {
   return Math.trunc(new Date(iso).getTime() / 1000) - FIT_EPOCH_OFFSET
 }
 
-function degreeToSemicircle(degree: string): number {
-  return Math.trunc((parseFloat(degree) || 0) * (2 ** 31 / 180))
+function degreeToSemicircle(degree: number): number {
+  return Math.trunc(degree * (2 ** 31 / 180))
 }
 
 const trunc = (value: number) => Math.trunc(value)
@@ -72,8 +74,12 @@ function prepareRecords(recordLaps: RawRecord[][]): FitRecord[][] {
   return recordLaps.map(records =>
     records.map(record => ({
       timestamp: epochCalcSec(record[0]),
-      positionLat: degreeToSemicircle(record[1]),
-      positionLong: degreeToSemicircle(record[2]),
+      positionLat: degreeToSemicircle(
+        parseFloat(record[1]) || DEFAULT_LATITUDE
+      ),
+      positionLong: degreeToSemicircle(
+        parseFloat(record[2]) || DEFAULT_LONGITUDE
+      ),
       heartRate: Math.max(0, trunc(parseFloat(record[3]) || 0)),
       cadence: Math.max(0, trunc(parseFloat(record[4]) || 0)),
       distance: Math.max(0, trunc(parseFloat(record[5]) || 0)) * 100,

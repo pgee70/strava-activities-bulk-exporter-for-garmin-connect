@@ -29,16 +29,19 @@ git clone git@github.com:pgee70/strava-activities-bulk-exporter-for-garmin-conne
 # 2. Install dependencies
 npm install
 
-# 3. Build
+# 3. Configure fallback GPS coordinates (optional)
+cp sample.env .env  # then edit .env with coordinates near where you train
+
+# 4. Build
 npm run build
 
-# 4. Login
+# 5. Login
 npm run login
 
-# 5. Get ids for all activities
+# 6. Get ids for all activities
 npm run get-activity-ids
 
-# 6. Download and convert all activities to FIT files
+# 7. Download and convert all activities to FIT files
 npm run export-activities
 ```
 
@@ -51,7 +54,9 @@ The following values can be tuned in the source (then run `npm run build`):
 | `waitRandomly(min, max)` in `get-activity-ids` | `index.ts` | `200, 2000` | Random delay (ms) between Strava API page requests |
 | `waitRandomly(min, max)` in `export-activities` | `index.ts` | `1000, 5000` | Random delay (ms) before downloading each activity |
 | `headless` | `index.ts` | `true` | Set to `false` to watch the browser and debug issues |
-| `AGE`, `WEIGHT_KG`, `VO2MAX` | `Library/Fit/TcxParser.ts` | `56`, `86`, `44` | Your age, weight (kg) and VO2max, used by the calorie formula embedded in the generated FIT files. Age also sets the max heart rate (`208 - 0.7 * age`, Mayo Clinic formula) in the zones_target message |
+| `AGE`, `WEIGHT_KG`, `VO2MAX` | `.env` (see `sample.env`) | `56`, `86`, `44` | Your age, weight (kg) and VO2max, used by the calorie formula embedded in the generated FIT files. Age also sets the max heart rate (`208 - 0.7 * age`, Mayo Clinic formula) in the zones_target message |
+| `DEFAULT_LATITUDE`, `DEFAULT_LONGITUDE` | `.env` (see `sample.env`) | unset | Fallback GPS coordinates (decimal degrees) used when a TCX file has no position data (indoor activities). Without coordinates Garmin Connect geolocates the activity to 0,0 and displays its time in GMT. The `.env` file is gitignored, so your coordinates stay private |
+| `TIMEZONE` | `.env` (see `sample.env`) | `Australia/Hobart` | Your IANA timezone (e.g. `Australia/Sydney`), used to set the FIT activity's local timestamp so Garmin Connect displays the activity in local time rather than GMT |
 | `LAP_DISTANCE_METERS` | `Library/Fit/TcxParser.ts` | `500` | Lap length (m) the FIT records are split into |
 | sport / sub_sport | `Library/Fit/FitWriter.ts` | `4` / `14` | FIT sport ids: fitness_equipment / indoor_rowing |
 | user profile (gender, age, height, weight, resting/max hr) | `Library/Fit/FitWriter.ts` | `1, 30, 170, 700, 60, 200` | Defaults for the FIT user_profile message |

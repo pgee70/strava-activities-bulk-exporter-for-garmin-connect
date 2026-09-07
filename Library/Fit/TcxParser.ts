@@ -3,11 +3,23 @@
 import { XMLParser } from 'fast-xml-parser'
 import fs from 'fs'
 
-// defaults used by the calorie formula in the Python original
-export const AGE = 56
-const WEIGHT_KG = 86
-const VO2MAX = 44
-export const TZ = 'Australia/Hobart'
+// defaults used by the calorie formula in the Python original; override
+// via .env (see sample.env)
+export const AGE = parseInt(process.env.AGE ?? '', 10) || 56
+const WEIGHT_KG = parseFloat(process.env.WEIGHT_KG ?? '') || 86
+const VO2MAX = parseFloat(process.env.VO2MAX ?? '') || 44
+// IANA timezone used to set the FIT activity's local timestamp, which
+// Garmin Connect uses to place the activity in your timezone. Override
+// via .env (see sample.env).
+export const TZ = process.env.TIMEZONE || 'Australia/Hobart'
+// Fallback GPS coordinates for TCX files with no Position data (indoor
+// rowing). Without a position, Garmin Connect geolocates the activity to
+// 0,0 ("Null Island") and displays its time in GMT. Configure via .env
+// (see sample.env); when unset the TCX position (or 0,0) is used.
+export const DEFAULT_LATITUDE =
+  parseFloat(process.env.DEFAULT_LATITUDE ?? '') || 0
+export const DEFAULT_LONGITUDE =
+  parseFloat(process.env.DEFAULT_LONGITUDE ?? '') || 0
 
 export const LAP_DISTANCE_METERS = 500
 
@@ -141,7 +153,10 @@ const convertUtcToTZIso = (utcTimestamp: string): string => {
   const offsetSign = totalOffsetSeconds >= 0 ? '+' : '-'
   const offsetAbs = Math.abs(totalOffsetSeconds)
   const offsetHours = String(Math.floor(offsetAbs / 3600)).padStart(2, '0')
-  const offsetMinutes = String(Math.floor((offsetAbs % 3600) / 60)).padStart(2, '0')
+  const offsetMinutes = String(Math.floor((offsetAbs % 3600) / 60)).padStart(
+    2,
+    '0'
+  )
 
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get(
     'minute'
@@ -172,7 +187,6 @@ export function parseTcxFile(tcxPath: string): ParsedTcx {
   const totalDistanceMeters = Math.trunc(
     parseFloat(textOf(childByLocalName(laps[0], 'DistanceMeters'), '0')) || 0
   )
-
 
   // flatten all trackpoints in document order
   const trackpoints: RawTrackpoint[] = []
@@ -239,7 +253,9 @@ function mean(values: number[]): number {
 
 // Computes the KPIs and derived-speed records for one bucket of trackpoints,
 // mirroring lapcreator.lapcreatorfunc in the Python original.
-function buildLap(trackpoints: RawTrackpoint[]): {
+function buildLap(
+  trackpoints: RawTrackpoint[]
+): {
   kpi: LapKpi
   records: RawRecord[]
 } {
@@ -257,7 +273,16 @@ function buildLap(trackpoints: RawTrackpoint[]): {
         )
       }
     }
-    return [tp.time, tp.lat, tp.lon, tp.heartRate, tp.cadence, tp.distance, speed, tp.watts]
+    return [
+      tp.time,
+      tp.lat,
+      tp.lon,
+      tp.heartRate,
+      tp.cadence,
+      tp.distance,
+      speed,
+      tp.watts,
+    ]
   })
 
   // burned calories per trackpoint, then summed for the lap
@@ -266,7 +291,11 @@ function buildLap(trackpoints: RawTrackpoint[]): {
   for (const tp of trackpoints) {
     const hr = parseFloat(tp.heartRate) || 0
     calories +=
-      ((-95.7735 + 0.271 * AGE + 0.394 * WEIGHT_KG + 0.404 * VO2MAX + 0.634 * hr) *
+      ((-95.7735 +
+        0.271 * AGE +
+        0.394 * WEIGHT_KG +
+        0.404 * VO2MAX +
+        0.634 * hr) *
         (1 / 60)) /
       4.184
   }
@@ -304,7 +333,9 @@ function buildLap(trackpoints: RawTrackpoint[]): {
 }
 
 // Splits the trackpoints into 500m laps like Lap_record_extractor.
-export function extractLaps(parsed: ParsedTcx): {
+export function extractLaps(
+  parsed: ParsedTcx
+): {
   laps: LapKpi[]
   records: RawRecord[][]
 } {
