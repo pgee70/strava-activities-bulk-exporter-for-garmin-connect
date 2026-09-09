@@ -1,0 +1,68 @@
+name: Build
+
+# Builds unsigned desktop installers for macOS (.dmg), Windows (NSIS) and
+# Linux (AppImage). Runs on every push to main, on version tags, and
+# manually via the Actions tab.
+#
+# Builds are uploaded as workflow artifacts. On version tags
+# (e.g. `git tag v0.10.0 && git push --tags`) they are additionally
+# attached to the tag's GitHub Release.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac dmg
+            artifact: macos
+          - os: windows-latest
+            target: --win nsis
+            artifact: windows
+          - os: ubuntu-latest
+            target: --linux AppImage
+            artifact: linux
+
+    runs-on: ${{ matrix.os }}
+    env:
+      # unsigned build: skip code-signing identity discovery and notarization
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # the Electron app drives its own Chromium; skip the puppeteer download
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      # publish to GitHub Releases only when building a version tag
+      - name: Build unsigned installer
+        run: npx electron-builder ${{ matrix.target }} --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strava-garmin-exporter-${{ matrix.artifact }}
+          path: |
+            release/*.dmg
+            release/*.exe
+            release/*.AppImage
+          if-no-files-found: error

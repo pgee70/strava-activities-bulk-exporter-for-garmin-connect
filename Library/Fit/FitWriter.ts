@@ -194,8 +194,9 @@ export function userProfileMessage(
   ])
 }
 
-// FIT sport (4) = fitness_equipment, sub_sport (14) = indoor_rowing
-export function sportMessage(sport = 4, subSport = 14): Buffer {
+// FIT sport message. Values from the FIT profile, e.g. sport (4) =
+// fitness_equipment, sub_sport (14) = indoor_rowing.
+export function sportMessage(sport: number, subSport: number): Buffer {
   return buildMessage(12, [
     [0, 'enum', sport],
     [1, 'enum', subSport],

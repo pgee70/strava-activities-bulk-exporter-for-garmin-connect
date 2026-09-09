@@ -1,6 +1,7 @@
 // TCX -> FIT conversion, ported from Coxswain2Fit/FITpreparator.py and
-// CoxswainToFit.py. Produces a FIT activity file with sport
-// fitness_equipment (4) / sub_sport indoor_rowing (14).
+// CoxswainToFit.py. Produces a FIT activity file whose sport/sub_sport
+// come from the selected SportType (default: fitness_equipment (4) /
+// indoor_rowing (14)).
 
 import {
   activityMessage,
@@ -30,6 +31,7 @@ import {
   DEFAULT_LATITUDE,
   DEFAULT_LONGITUDE,
 } from './TcxParser'
+import { SportType } from '../SportTypes'
 
 function timezoneOffsetSeconds(date: Date, timeZone: string): number {
   const offsetText =
@@ -71,21 +73,59 @@ const trunc = (value: number) => Math.trunc(value)
 // occasional distance drops between trackpoints); clamp them to 0 so they
 // fit into the unsigned FIT fields
 function prepareRecords(recordLaps: RawRecord[][]): FitRecord[][] {
-  return recordLaps.map(records =>
-    records.map(record => ({
-      timestamp: epochCalcSec(record[0]),
-      positionLat: degreeToSemicircle(
-        parseFloat(record[1]) || DEFAULT_LATITUDE
-      ),
-      positionLong: degreeToSemicircle(
-        parseFloat(record[2]) || DEFAULT_LONGITUDE
-      ),
-      heartRate: Math.max(0, trunc(parseFloat(record[3]) || 0)),
-      cadence: Math.max(0, trunc(parseFloat(record[4]) || 0)),
-      distance: Math.max(0, trunc(parseFloat(record[5]) || 0)) * 100,
-      speed: Math.max(0, trunc((parseFloat(record[6]) || 0) * 1000)),
-      power: Math.max(0, trunc(parseFloat(record[7]) || 0)),
-    }))
+  // Determine each trackpoint's position without overwriting real GPS data:
+  // a position counts as missing only when it parses to (0, 0) — the parser
+  // emits '0'/'0' for absent Position elements, and a genuine fix at exactly
+  // 0°N 0°E ("Null Island") is not a plausible rowing location. Missing
+  // points inherit the nearest recorded position (GPS dropouts mid-activity
+  // must not jump to the indoor fallback); only when the whole activity has
+  // no position at all is the configured indoor fallback used.
+  const rawPositions = recordLaps.map(records =>
+    records.map(record => {
+      const lat = parseFloat(record[1])
+      const lon = parseFloat(record[2])
+      const missing =
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        (lat === 0 && lon === 0)
+      return missing ? null : { lat, lon }
+    })
+  )
+
+  // forward fill, then backward fill for leading gaps (both across laps)
+  let last: { lat: number; lon: number } | null = null
+  for (const positions of rawPositions) {
+    for (let i = 0; i < positions.length; i++) {
+      if (positions[i]) last = positions[i]
+      else if (last) positions[i] = last
+    }
+  }
+  let next: { lat: number; lon: number } | null = null
+  for (const positions of [...rawPositions].reverse()) {
+    for (let i = positions.length - 1; i >= 0; i--) {
+      if (positions[i]) next = positions[i]
+      else if (next) positions[i] = next
+    }
+  }
+
+  return recordLaps.map((records, lapIndex) =>
+    records.map((record, recordIndex) => {
+      const position = rawPositions[lapIndex][recordIndex]
+      return {
+        timestamp: epochCalcSec(record[0]),
+        positionLat: degreeToSemicircle(
+          position ? position.lat : DEFAULT_LATITUDE
+        ),
+        positionLong: degreeToSemicircle(
+          position ? position.lon : DEFAULT_LONGITUDE
+        ),
+        heartRate: Math.max(0, trunc(parseFloat(record[3]) || 0)),
+        cadence: Math.max(0, trunc(parseFloat(record[4]) || 0)),
+        distance: Math.max(0, trunc(parseFloat(record[5]) || 0)) * 100,
+        speed: Math.max(0, trunc((parseFloat(record[6]) || 0) * 1000)),
+        power: Math.max(0, trunc(parseFloat(record[7]) || 0)),
+      }
+    })
   )
 }
 
@@ -128,7 +168,8 @@ function mean(values: number[]): number {
 function prepareSession(
   fitLaps: FitLap[],
   fitRecords: FitRecord[][],
-  totalStrokes: number
+  totalStrokes: number,
+  sport: SportType
 ): FitSession {
   const flat = fitRecords.reduce<FitRecord[]>((acc, r) => acc.concat(r), [])
   const first = flat[0]
@@ -144,8 +185,8 @@ function prepareSession(
     startTime: first.timestamp,
     startPositionLat: first.positionLat,
     startPositionLong: first.positionLong,
-    sport: 4,
-    subSport: 14,
+    sport: sport.fitSport,
+    subSport: sport.fitSubSport,
     totalElapsedTime: trunc(durationSeconds * 1000),
     totalTimerTime: trunc(durationSeconds * 1000),
     totalDistance: trunc(last.distance - first.distance),
@@ -170,7 +211,10 @@ export interface FitConversion {
   startTimestamp: string
 }
 
-export function convertTcxToFit(tcxPath: string): FitConversion {
+export function convertTcxToFit(
+  tcxPath: string,
+  sport: SportType
+): FitConversion {
   const parsed = parseTcxFile(tcxPath)
   if (parsed.trackpoints.length === 0) {
     throw new Error(`${tcxPath} contains no trackpoints`)
@@ -194,7 +238,7 @@ export function convertTcxToFit(tcxPath: string): FitConversion {
       TZ
     )
 
-  const session = prepareSession(fitLaps, fitRecords, parsed.totalStrokes)
+  const session = prepareSession(fitLaps, fitRecords, parsed.totalStrokes, sport)
 
   const parts: Buffer[] = [fitMainHeader()]
   parts.push(fileIdMessage(startTimestamp))
@@ -202,7 +246,7 @@ export function convertTcxToFit(tcxPath: string): FitConversion {
   parts.push(eventMessage(startTimestamp, 0, 0, 1))
   parts.push(userProfileMessage())
   parts.push(zonesTargetMessage(AGE))
-  parts.push(sportMessage())
+  parts.push(sportMessage(sport.fitSport, sport.fitSubSport))
 
   // records of each lap followed by the lap message itself
   fitLaps.forEach((lap, index) => {

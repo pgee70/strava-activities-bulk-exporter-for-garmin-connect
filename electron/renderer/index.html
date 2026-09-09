@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+  <title>Strava → Garmin Exporter</title>
+  <style>
+    :root {
+      --bg: #1e1f24;
+      --panel: #2a2b31;
+      --border: #3a3b42;
+      --text: #e8e8ea;
+      --muted: #9a9ba3;
+      --accent: #fc4c02; /* strava orange */
+      --garmin: #007cc3;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+    header .meta { font-size: 12px; color: var(--muted); }
+    #steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 8px;
+      padding: 12px 16px;
+    }
+    #steps button, #toolbar button {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      text-align: left;
+    }
+    #steps button:hover:not(:disabled), #toolbar button:hover { border-color: var(--accent); }
+    #steps button:disabled { opacity: 0.45; cursor: default; }
+    #steps button .num {
+      display: inline-block;
+      background: var(--accent);
+      color: #fff;
+      border-radius: 50%;
+      width: 18px;
+      height: 18px;
+      line-height: 18px;
+      text-align: center;
+      font-size: 11px;
+      margin-right: 6px;
+    }
+    #steps button.garmin .num { background: var(--garmin); }
+    #toolbar {
+      display: flex;
+      gap: 8px;
+      padding: 0 16px 12px;
+    }
+    #toolbar button { text-align: center; }
+    #toolbar button:disabled { opacity: 0.45; cursor: default; }
+    #cancel { border-color: #a33; color: #f27a7a; margin-left: auto; }
+    #cancel:hover:not(:disabled) { border-color: #f27a7a; background: #3a2222; }
+    #log {
+      flex: 1;
+      overflow-y: auto;
+      margin: 0 16px 16px;
+      padding: 10px 12px;
+      background: #16171b;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: 'SF Mono', Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #log .info { color: #7ad9e8; }
+    #log .fetch { color: #7ad9e8; }
+    #log .success { color: #6fdd8b; }
+    #log .warn { color: #e8c76a; }
+    #log .error { color: #f27a7a; }
+    #status {
+      padding: 6px 16px;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+    /* modal */
+    #modal-overlay, #confirm-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.55);
+      align-items: center;
+      justify-content: center;
+    }
+    #modal-overlay.visible, #confirm-overlay.visible { display: flex; }
+    #modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      width: 380px;
+    }
+    #modal p { margin: 0 0 10px; font-size: 13px; }
+    #modal input {
+      width: 100%;
+      padding: 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #16171b;
+      color: var(--text);
+      font-size: 14px;
+      margin-bottom: 12px;
+    }
+    #modal button {
+      background: var(--accent);
+      border: none;
+      color: #fff;
+      border-radius: 6px;
+      padding: 8px 16px;
+      cursor: pointer;
+      float: right;
+      margin-left: 8px;
+    }
+    #modal button#confirm-no {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    /* settings */
+    #settings-panel {
+      display: none;
+      padding: 0 16px 12px;
+      gap: 8px 16px;
+    }
+    #settings-panel.visible { display: grid; }
+    #settings-panel {
+      grid-template-columns: repeat(3, 1fr);
+    }
+    #settings-panel label {
+      display: flex;
+      flex-direction: column;
+      font-size: 11px;
+      color: var(--muted);
+      gap: 3px;
+    }
+    #settings-panel input, #settings-panel select {
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #16171b;
+      color: var(--text);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Strava → Garmin Exporter</h1>
+    <span class="meta" id="data-path"></span>
+  </header>
+
+  <div id="steps">
+    <button data-command="login"><span class="num">1</span>Strava Login</button>
+    <button data-command="get-activity-ids"><span class="num">2</span>Get Activity IDs</button>
+    <button data-command="export-activities"><span class="num">3</span>Export Activities</button>
+    <button data-command="garmin-login" class="garmin"><span class="num">4</span>Garmin Login</button>
+    <button data-command="push-to-garmin" class="garmin"><span class="num">5</span>Push to Garmin</button>
+  </div>
+
+  <div id="toolbar">
+    <button id="toggle-settings">Settings</button>
+    <button id="open-data">Open Data Folder</button>
+    <button id="clear-log">Clear Log</button>
+    <button id="cancel" disabled>Cancel</button>
+  </div>
+
+  <div id="settings-panel"></div>
+
+  <div id="log"></div>
+  <div id="status">Ready.</div>
+
+  <div id="modal-overlay">
+    <div id="modal">
+      <p id="modal-question"></p>
+      <input id="modal-input" type="text" autocomplete="off" />
+      <button id="modal-submit">Submit</button>
+    </div>
+  </div>
+
+  <div id="confirm-overlay">
+    <div id="modal">
+      <p id="confirm-question"></p>
+      <button id="confirm-no">No</button>
+      <button id="confirm-yes">Yes</button>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

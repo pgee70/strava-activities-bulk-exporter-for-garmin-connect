@@ -12,10 +12,12 @@ const VO2MAX = parseFloat(process.env.VO2MAX ?? '') || 44
 // Garmin Connect uses to place the activity in your timezone. Override
 // via .env (see sample.env).
 export const TZ = process.env.TIMEZONE || 'Australia/Hobart'
-// Fallback GPS coordinates for TCX files with no Position data (indoor
-// rowing). Without a position, Garmin Connect geolocates the activity to
-// 0,0 ("Null Island") and displays its time in GMT. Configure via .env
-// (see sample.env); when unset the TCX position (or 0,0) is used.
+// Fallback GPS coordinates for TCX files with no Position data at all
+// (indoor activities). Trackpoints with a missing Position (e.g. GPS
+// dropout) inherit the nearest recorded position instead; real TCX
+// positions are always preserved. Without any position, Garmin Connect
+// geolocates the activity to 0,0 ("Null Island") and displays its time
+// in GMT. Configure via .env (see sample.env).
 export const DEFAULT_LATITUDE =
   parseFloat(process.env.DEFAULT_LATITUDE ?? '') || 0
 export const DEFAULT_LONGITUDE =
