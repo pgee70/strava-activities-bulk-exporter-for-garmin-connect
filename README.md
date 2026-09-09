@@ -2,7 +2,13 @@
 
 **[⬇ Download the app from the Releases page](https://github.com/pgee70/strava-activities-bulk-exporter-for-garmin-connect/releases)**
 
-The app is unsigned. On macOS, Gatekeeper will block it on first launch: right-click the app and choose **Open**, or allow it under System Settings → Privacy & Security. On Windows, click **More info → Run anyway** on the SmartScreen prompt.
+The app is unsigned, so macOS may report it as *"damaged and can't be opened"* after downloading — this is Gatekeeper's quarantine, not actual damage. After copying the app to Applications, run:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Strava Garmin Exporter.app"
+```
+
+Then open it normally (or allow it under System Settings → Privacy & Security). On Windows, click **More info → Run anyway** on the SmartScreen prompt.
 
 ## What is this?
 
