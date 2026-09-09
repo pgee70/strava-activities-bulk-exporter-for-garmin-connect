@@ -113,7 +113,8 @@ async function run() {
   const dataPath = path.join(__dirname, '../data'),
     filesPath = path.join(dataPath, 'files'),
     cookieFileName = 'cookie.txt',
-    idsFileName = 'ids.txt'
+    idsFileName = 'ids.txt',
+    badIdsFileName = 'bad-ids.txt'
 
   const scrapper: IScraper = new Scraper()
   const dataStorage: IStorage = new LocalhostFileStorage(dataPath)
@@ -203,6 +204,19 @@ async function run() {
         let activityIds = JSON.parse(dataStorage.read(idsFileName))
         log.info(`Loaded ${activityIds.length} activity ids.`)
 
+        // load ids that previously failed to export, so they are skipped
+        let badIds: string[] = []
+        try {
+          badIds = JSON.parse(dataStorage.read(badIdsFileName))
+          log.info(`Loaded ${badIds.length} bad activity ids.`)
+        } catch (error) {}
+        const markAsBad = (activityId: string) => {
+          if (!badIds.includes(activityId)) {
+            badIds.push(activityId)
+            dataStorage.save(badIdsFileName, JSON.stringify(badIds))
+          }
+        }
+
         // get cookie
         let cookie = dataStorage.read(cookieFileName)
 
@@ -236,6 +250,15 @@ async function run() {
             log.info(
               `${currentIndex} of ${activityIds.length}. Exporting activity ${activityId}`
             )
+
+            // skip ids that previously failed to export
+            if (badIds.includes(activityId)) {
+              log.warn(
+                `Skipping activity ${activityId}, previously marked as bad.`
+              )
+              if (currentIndex >= max_url) break
+              continue
+            }
 
             // skip if this activity was already exported, without loading
             // the activity page: files are named <activity name>-<id>.fit
@@ -287,6 +310,7 @@ async function run() {
               log.error(
                 `Timed out waiting for the download of activity ${activityId}.`
               )
+              markAsBad(activityId)
               if (currentIndex >= max_url) break
               continue
             }
@@ -308,6 +332,7 @@ async function run() {
                   `Could not convert activity ${activityId} (${downloaded}) to FIT:`,
                   error instanceof Error ? error.message : error
                 )
+                markAsBad(activityId)
                 fs.unlinkSync(downloadedPath)
                 if (currentIndex >= max_url) break
                 continue
@@ -317,6 +342,7 @@ async function run() {
               log.warn(
                 `Skipping activity ${activityId} (${downloaded}): unsupported extension "${extension || '(none)'}".`
               )
+              markAsBad(activityId)
               fs.unlinkSync(downloadedPath)
               if (currentIndex >= max_url) break
               continue

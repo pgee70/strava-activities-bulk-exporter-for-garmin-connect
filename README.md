@@ -18,7 +18,7 @@ I had hundreds of indoor rowing training activities in Strava, and didn't want t
 
 This tool first lancuhes a pupputeer.js chromium instance, which it uses to allow you to interactivtely authenticate with the real Strava website. Once logged in, it'll save your cookies into a separate file (`cookie.txt`) in order to authenticate further API requests.
 
-It then runs a second command against the Strava API to get the ids of all your rowing activties (the `get-activity-ids` command filters by `sport_type=Rowing` in `index.ts`). The third command downloads the original TCX file for each activity via Strava's "Export Original" endpoint, and converts it into a FIT file named `<activity name>-<activity id>.fit` in `data/files`. Activities whose id already has a file are skipped without being downloaded again.
+It then runs a second command against the Strava API to get the ids of all your rowing activties (the `get-activity-ids` command filters by `sport_type=Rowing` in `index.ts`). The third command downloads the original TCX file for each activity via Strava's "Export Original" endpoint, and converts it into a FIT file named `<activity name>-<activity id>.fit` in `data/files`. Activities whose id already has a file are skipped without being downloaded again. Activities that fail to export (download timeout, conversion failure, or unsupported file type) are recorded in `data/bad-ids.txt` and are skipped on subsequent runs; remove an id from that file to retry it.
 
 ## Usage
 
