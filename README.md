@@ -12,9 +12,14 @@ Then open it normally (or allow it under System Settings → Privacy & Security)
 
 ## What is this?
 
-This tool exports all your **indoor rowing** activities from Strava into FIT files, which can then be uploaded into your Garmin Connect account.
+This tool exports all your selected activities from Strava into FIT files, 
+which can then be uploaded into your Garmin Connect account.
 
-Strava's regular TCX exports import into Garmin Connect with the activity type "Other". This tool instead downloads each activity's original TCX file via Strava's "Export Original" endpoint and converts it into a FIT file with the correct sport type, so activities import into Garmin Connect as that sport. The sport type defaults to indoor rowing and can be changed via the `SPORT_TYPE` setting (see [Parameters](#parameters)).
+Strava's regular TCX exports import into Garmin Connect with the activity type "Other". 
+This tool instead downloads each activity's original TCX file via Strava's "Export Original" 
+endpoint and converts it into a FIT file with the correct sport type, 
+so activities import into Garmin Connect as that sport. 
+The sport type defaults to indoor rowing and can be changed via the `SPORT_TYPE` setting (see [Parameters](#parameters)).
 
 ## Why?
 
